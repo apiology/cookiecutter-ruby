@@ -247,6 +247,27 @@ jobs:
           steps:
             - update_dependencies:
                 gems: checkoff{% endif %}
+      - run_with_languages:
+          label: Update RBS collection lock
+          command: |
+            # Track gem_rbs_collection upstream: check in any newer lock
+            # and let the build of that commit do the testing.
+            bin/rbs collection update
+            if [ -z "$(git status --porcelain rbs_collection.lock.yaml)" ]
+            then
+              exit 0
+            fi
+            git config user.email '{{cookiecutter.email}}'
+            git config user.name '{{cookiecutter.full_name}}'
+            # bundle exec so that overcommit is used from Gemfile for
+            # git hooks
+            bin/overcommit --sign pre-commit
+            bin/overcommit --sign pre-push
+            bundle exec git add rbs_collection.lock.yaml
+            bundle exec git commit -m "Update rbs_collection.lock.yaml"
+            OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
+            >&2 echo "Pushed an updated rbs_collection.lock.yaml; its build replaces this one"
+            exit 1
       - run:
           label: Verify deltas
           command: |
