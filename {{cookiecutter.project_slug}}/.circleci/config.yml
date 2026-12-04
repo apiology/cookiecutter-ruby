@@ -154,19 +154,57 @@ commands:
             set -x
             # bundler-audit exits 1 both on findings and on errors, so a
             # failure that names no vulnerable gem fails the step.
-            AUDIT_STATUS=0
-            bundle exec bundle-audit check --update \
-              > /tmp/bundle-audit.txt || AUDIT_STATUS=$?
-            cat /tmp/bundle-audit.txt
-            VULNERABLE_GEMS=$(sed -n 's/^Name: //p' /tmp/bundle-audit.txt | \
-              sort -u | tr '\n' ' ')
+            audit() {
+              AUDIT_STATUS=0
+              bundle exec bundle-audit check "$@" \
+                > /tmp/bundle-audit.txt || AUDIT_STATUS=$?
+              cat /tmp/bundle-audit.txt
+              VULNERABLE_GEMS=$(sed -n 's/^Name: //p' /tmp/bundle-audit.txt | \
+                sort -u | tr '\n' ' ')
+              if [ -z "${VULNERABLE_GEMS}" ] && [ "${AUDIT_STATUS}" -ne 0 ]
+              then
+                >&2 echo "bundle-audit failed without naming a gem"
+                exit "${AUDIT_STATUS}"
+              fi
+            }
+            # Prints the locked gems that depend on the given gems, and
+            # logs each requirement on them, the Gemfile's included.
+            locked_dependents() {
+              bundle exec ruby -e '
+                lock = Bundler.locked_gems
+                ARGV.each do |name|
+                  warn "Gemfile requires #{lock.dependencies[name]}" if lock.dependencies[name]
+                  lock.specs.each do |spec|
+                    dep = spec.dependencies.find { |d| d.name == name }
+                    next unless dep
+
+                    warn "#{spec.name} (#{spec.version}) requires #{dep}"
+                    puts spec.name
+                  end
+                end
+              ' "$@" | sort -u | tr '\n' ' '
+            }
+            audit --update
             if [ -n "${VULNERABLE_GEMS}" ]
             then
               bundle update --conservative ${VULNERABLE_GEMS}
-            elif [ "${AUDIT_STATUS}" -ne 0 ]
+              audit
+            fi
+            if [ -n "${VULNERABLE_GEMS}" ]
             then
-              >&2 echo "bundle-audit failed without naming a gem"
-              exit "${AUDIT_STATUS}"
+              # --conservative leaves a gem's dependents locked, so one
+              # whose locked version or git revision caps a vulnerable
+              # gem holds it back; unlock those dependents too.
+              DEPENDENTS=$(locked_dependents ${VULNERABLE_GEMS})
+              bundle update --conservative ${VULNERABLE_GEMS} ${DEPENDENTS}
+              audit
+            fi
+            if [ -n "${VULNERABLE_GEMS}" ]
+            then
+              >&2 echo "Still vulnerable after unlocking dependents:" \
+                       "${VULNERABLE_GEMS% }, held by:"
+              locked_dependents ${VULNERABLE_GEMS} > /dev/null
+              exit 1
             fi
             for package in <<parameters.gems>>
             do
