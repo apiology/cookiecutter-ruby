@@ -291,9 +291,13 @@ jobs:
             # Check in sorbet/ as fix.sh's make build-typecheck left it and
             # any newer gem_rbs_collection lock; the pushed commit's build
             # tests them.
+            touch -r rbs_collection.lock.yaml /tmp/rbs_collection.lock.mtime
             bin/rbs collection update
             if [ -z "$(git status --porcelain sorbet rbs_collection.lock.yaml)" ]
             then
+              # rbs rewrites an unchanged lock; keep its mtime so make
+              # skips the type rebuilds that depend on the lock.
+              touch -r /tmp/rbs_collection.lock.mtime rbs_collection.lock.yaml
               exit 0
             fi
             git config user.email '{{cookiecutter.email}}'
