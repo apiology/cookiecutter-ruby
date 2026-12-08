@@ -86,14 +86,6 @@ commands:
       # (e.g. undercover Rugged::OdbError). CircleCI uses method: full.
       - checkout:
           method: full
-      - run:
-          name: Update timestamps to original commit time
-          command: |
-            git ls-tree -r --name-only HEAD | while read filename; do \
-              unixtime=$(git log -1 --format="%at" -- "${filename}")
-              touchtime=$(date -d @$unixtime +'%Y%m%d%H%M.%S')
-              touch -ht ${touchtime} "${filename}"
-            done
       - when:
           condition: << parameters.gem_cache_only >>
           steps:
@@ -114,6 +106,14 @@ commands:
                   then
                     circleci-agent step halt
                   fi
+      - run:
+          name: Update timestamps to original commit time
+          command: |
+            git ls-tree -r --name-only HEAD | while read filename; do \
+              unixtime=$(git log -1 --format="%at" -- "${filename}")
+              touchtime=$(date -d @$unixtime +'%Y%m%d%H%M.%S')
+              touch -ht ${touchtime} "${filename}"
+            done
       - restore_cache:
           name: Restore rbenv cache
           keys:
