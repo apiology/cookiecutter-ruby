@@ -531,7 +531,7 @@ ensure_rbenv
 
 ensure_types_built() {
   # CircleCI's save_gem_cache job needs only the packages.
-  if [ -n "${FIX_SH_SKIP_TYPES:-}" ]
+  if [ "${FIX_SH_SKIP_TYPES:-}" = true ]
   then
     return
   fi
