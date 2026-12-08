@@ -27,7 +27,7 @@ start: ## run code continously and watch files for changes
 
 SORD_GEN_OPTIONS = --replace-errors-with-untyped --exclude-messages OMIT --no-regenerate #  --hide-private
 
-rbi/{{cookiecutter.project_slug}}.rbi: tapioca.installed yardoc.installed sorbet/config .gem_rbs_collection/.keepme ## Generate Sorbet types from Yard docs
+rbi/{{cookiecutter.project_slug}}.rbi: yardoc.installed sorbet/config .gem_rbs_collection/.keepme | tapioca.installed ## Generate Sorbet types from Yard docs
 	bin/parlour run --trace # creates RBI file from from RBI inline annotations in code
 	bin/sord gen $(SORD_GEN_OPTIONS) rbi/{{cookiecutter.project_slug}}-sord.rbi # YARD to RBI
 	cat rbi/{{cookiecutter.project_slug}}-parlour.rbi rbi/{{cookiecutter.project_slug}}-sord.rbi > rbi/{{cookiecutter.project_slug}}.rbi
@@ -198,7 +198,9 @@ gem_dependencies: .bundle/config
 # bundle is installed.
 Gemfile.lock.installed: Gemfile vendor/.keep
 	bundle install
-	touch Gemfile.lock.installed
+	# bundle install rewrites Gemfile.lock even when nothing changes,
+	# which would leave vendor/.keep out of date for the next make.
+	touch vendor/.keep Gemfile.lock.installed
 
 vendor/.keep: Gemfile.lock .ruby-version
 	make gem_dependencies

@@ -49,8 +49,26 @@ commands:
             then
               circleci-agent step halt
             fi
+  update_rbs_collection_lock:
+    description: "Update the RBS collection lock when a gem in it is behind upstream"
+    steps:
+      - run_with_languages:
+          label: Update the RBS collection lock
+          command: |
+            # rbs collection update takes seconds and rewrites even an
+            # unchanged lock; run it only when some gem in the lock is
+            # behind upstream.
+            upstream=$(git ls-remote https://github.com/ruby/gem_rbs_collection.git refs/heads/main | cut -f1)
+            if grep 'revision:' rbs_collection.lock.yaml | grep -qv "${upstream:?}"
+            then
+              bin/rbs collection update
+            fi
   set_up_environment:
     description: "Install source environment"
+    parameters:
+      save_rbenv:
+        type: boolean
+        default: true
     steps:
       # Blobless default checkout lacks objects for tools that diff against origin/main
       # (e.g. undercover Rugged::OdbError). CircleCI uses method: full.
@@ -112,21 +130,24 @@ commands:
             - "requirements_dev.txt.installed"
             - "/home/circleci/.cache/pip/wheels"
             - "/home/circleci/.pyenv"
-      - save_cache:
-          name: 'Save rbenv cache'
-          key: rbenv-v5-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %} # yamllint disable-line rule:line-length
-          paths:
-            - "Gemfile.lock.installed"
-            - 'vendor/.keep'
-            - "vendor/bundle"
-            - "/home/circleci/.rbenv"
-            - "/home/circleci/.cache/rubocop_cache"
-            - "/home/circleci/.cache/gem"
-            - "/home/circleci/.bundle/cache"
-            - ".bundle"
-            - ".ruby-version"
-            # pg_gem_dependencies is just marking that we modified .bundle/config
-            - ".make/pg_gem_dependencies"
+      - when:
+          condition: << parameters.save_rbenv >>
+          steps:
+            - save_cache:
+                name: 'Save rbenv cache'
+                key: rbenv-v5-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %} # yamllint disable-line rule:line-length
+                paths:
+                  - "Gemfile.lock.installed"
+                  - 'vendor/.keep'
+                  - "vendor/bundle"
+                  - "/home/circleci/.rbenv"
+                  - "/home/circleci/.cache/rubocop_cache"
+                  - "/home/circleci/.cache/gem"
+                  - "/home/circleci/.bundle/cache"
+                  - ".bundle"
+                  - ".ruby-version"
+                  # pg_gem_dependencies is just marking that we modified .bundle/config
+                  - ".make/pg_gem_dependencies"
       - run:
           name: Download new circleci tool
           command: |
@@ -136,6 +157,7 @@ commands:
     description: "Quality checks"
     steps:
       - set_up_environment
+      - update_rbs_collection_lock
       - run_with_languages:
           label: Run overcommit
           command: |
@@ -147,7 +169,9 @@ commands:
             bin/overcommit --sign pre-push
 
             # bundle exec overcommit --diff # if full run takes too long in this repo
-            bin/overcommit --run
+            # The build job's Typecheck runs Solargraph, and
+            # push_regenerated_types requires both jobs.
+            SKIP=Solargraph bin/overcommit --run
       - run_with_languages:
           label: Run brakeman
           command: |
@@ -160,6 +184,19 @@ commands:
           label: Ratchet rubocop quality
           command: |
             make rubocop-ratchet
+      - run:
+          name: Record the tree these checks passed on
+          command: |
+            # push_regenerated_types pushes the build job's commit only
+            # when its tree is this one.
+            mkdir -p /tmp/workspace/regenerated-types
+            git add sorbet rbs_collection.lock.yaml
+            git write-tree > /tmp/workspace/regenerated-types/quality-tree
+            git reset -q
+      - persist_to_workspace:
+          root: /tmp/workspace
+          paths:
+            - regenerated-types/quality-tree
   update_dependencies:
     description: "Update dependencies whose build may have triggered this build"
     parameters:
@@ -299,27 +336,24 @@ jobs:
       - image: cimg/base:current
     steps:
       - skip_regenerated_types_commit
-      - set_up_environment
+      # quality, which runs in parallel and finishes first, saves the
+      # same cache.
+      - set_up_environment:
+          save_rbenv: false
 {% if cookiecutter.use_checkoff %}      - when:
           condition:
             equal: [<< pipeline.git.branch >>, "main"]
           steps:
             - update_dependencies:
                 gems: checkoff{% endif %}
+      - update_rbs_collection_lock
       - run_with_languages:
-          label: Check in regenerated types
+          label: Commit regenerated types
           command: |
             # Commit sorbet/ as fix.sh's make build-typecheck left it and
             # any newer gem_rbs_collection lock; the rest of this build
-            # tests that commit, and its last step pushes it.
-            # rbs collection update takes seconds and rewrites even an
-            # unchanged lock; run it only when some gem in the lock is
-            # behind upstream.
-            upstream=$(git ls-remote https://github.com/ruby/gem_rbs_collection.git refs/heads/main | cut -f1)
-            if grep 'revision:' rbs_collection.lock.yaml | grep -qv "${upstream:?}"
-            then
-              bin/rbs collection update
-            fi
+            # tests that commit, and push_regenerated_types pushes it
+            # once the quality job passes on the same tree.
             if [ -z "$(git status --porcelain sorbet rbs_collection.lock.yaml)" ]
             then
               exit 0
@@ -335,8 +369,7 @@ jobs:
             GIT_COMMITTER_NAME='CircleCI type regeneration' bundle exec git commit -m "Regenerate type definitions"
             # Make the cached outputs newer than the commit, so later
             # builds reuse them instead of regenerating.
-            touch .gem_rbs_collection/.keepme tapioca.installed yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi types.installed
-            touch /tmp/regenerated-types
+            touch .gem_rbs_collection/.keepme tapioca.installed yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi types.installed sorbet/rbi/todo.rbi
       - run:
           label: Verify deltas
           command: |
@@ -353,6 +386,31 @@ jobs:
             make citypecheck citypecoverage
       - store_artifacts:
           path: rbi/{{cookiecutter.project_slug}}.rbi
+      - run_with_languages:
+          label: Test
+          command: |
+            # Set timezone as same on dev box for test consistency
+
+            # https://stackoverflow.com/questions/44331836/apt-get-install-tzdata-noninteractive
+            sudo ln -fs /usr/share/zoneinfo/America/New_York /etc/localtime
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata
+            export TZ=America/New_York
+            date
+
+            make citest cicoverage
+      - run:
+          name: Hand the tested commit to push_regenerated_types
+          command: |
+            mkdir -p /tmp/workspace/regenerated-types
+            git rev-parse 'HEAD^{tree}' > /tmp/workspace/regenerated-types/build-tree
+            if [ "$(git rev-parse HEAD)" != "${CIRCLE_SHA1:?}" ]
+            then
+              git bundle create /tmp/workspace/regenerated-types/commit.bundle "${CIRCLE_SHA1:?}..HEAD"
+            fi
+      - persist_to_workspace:
+          root: /tmp/workspace
+          paths:
+            - regenerated-types
       - save_cache:
           name: 'Save ruby-types cache'
           key: ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
@@ -370,29 +428,37 @@ jobs:
             - ".gem_rbs_collection"
             - ".make/rbs"
             - "/home/circleci/.cache/rbs"
-      - run_with_languages:
-          label: Test
-          command: |
-            # Set timezone as same on dev box for test consistency
-
-            # https://stackoverflow.com/questions/44331836/apt-get-install-tzdata-noninteractive
-            sudo ln -fs /usr/share/zoneinfo/America/New_York /etc/localtime
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata
-            export TZ=America/New_York
-            date
-
-            make citest cicoverage
-      - run_with_languages:
-          label: Push regenerated types
-          command: |
-            # Only after this build tested the commit; a branch that moved
-            # meanwhile rejects the push, which fails the build.
-            if [ -f /tmp/regenerated-types ]
-            then
-              OVERCOMMIT_DISABLE=1 bundle exec git push origin "HEAD:${CIRCLE_BRANCH:?}"
-            fi
     # This seemed to shave 5ish% of the build time off when added
     resource_class: large.gen2
+
+  push_regenerated_types:
+    working_directory: ~/{{cookiecutter.project_slug}}
+    docker:
+      - image: cimg/base:current
+    steps:
+      - skip_regenerated_types_commit
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: Push regenerated types
+          command: |
+            # Runs only once build and quality both pass; each recorded
+            # the tree it checked, so a commit is pushed only when both
+            # checked that same tree.
+            dir=/tmp/workspace/regenerated-types
+            if [ "$(cat "${dir}/build-tree")" != "$(cat "${dir}/quality-tree")" ]
+            then
+              >&2 echo "build checked tree $(cat "${dir}/build-tree"), quality checked $(cat "${dir}/quality-tree")"
+              exit 1
+            fi
+            if [ -f "${dir}/commit.bundle" ]
+            then
+              git fetch "${dir}/commit.bundle" HEAD
+              # A branch that moved meanwhile rejects the push, which
+              # fails this job.
+              git push origin "FETCH_HEAD:refs/heads/${CIRCLE_BRANCH:?}"
+            fi
+    resource_class: small
 
 workflows:
   version: 2
@@ -407,9 +473,15 @@ workflows:
     jobs:
       - build
       - quality
-  quality:
-    jobs:
-      - quality
+      - push_regenerated_types:
+          requires:
+            - build
+            - quality
   build:
     jobs:
       - build
+      - quality
+      - push_regenerated_types:
+          requires:
+            - build
+            - quality
