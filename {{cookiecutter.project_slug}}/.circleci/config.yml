@@ -206,35 +206,69 @@ commands:
               locked_dependents ${VULNERABLE_GEMS} > /dev/null
               exit 1
             fi
+            # Prints the newest release of the given gem on the server
+            # it is locked to.  gem search reads rubygems.org's
+            # latest_specs index, which can lag a release by minutes;
+            # rubygems.org's API is cached for at most a minute.
+            remote_version() {
+              bundle exec ruby -rjson -rnet/http -e '
+                name = ARGV.fetch(0)
+                spec = Bundler.locked_gems.specs.find { |s| s.name == name }
+                remote = spec.source.remotes.first
+                if remote.host == "rubygems.org"
+                  uri = URI("https://rubygems.org/api/v1/versions/#{name}/latest.json")
+                  response = Net::HTTP.get_response(uri)
+                  response.value
+                  puts JSON.parse(response.body).fetch("version")
+                else
+                  # GitHub Packages serves this compact index uncached.
+                  uri = URI.join(remote.to_s, "info/#{name}")
+                  request = Net::HTTP::Get.new(uri)
+                  user, password = Bundler.settings.credentials_for(remote)&.split(":", 2)
+                  request.basic_auth(user, password) if user
+                  response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) do |http|
+                    http.request(request)
+                  end
+                  response.value
+                  versions = response.body.lines.drop(1).map do |line|
+                    Gem::Version.new(line.split(" ").first.split("-").first)
+                  end
+                  puts versions.reject(&:prerelease?).max
+                end
+              ' "$1"
+            }
             for package in <<parameters.gems>>
             do
-              REMOTE_VERSION=$(gem search "${package}" | \
-               grep "${package}" | cut -d\( -f2 | cut -d\) -f1)
+              REMOTE_VERSION=$(remote_version "${package}")
               BUNDLED_VERSION=$(bundle info "${package}" | \
                  head -1 | cut -d\( -f2 | cut -d\) -f1)
-              if [ ${REMOTE_VERSION:?} == ${BUNDLED_VERSION:?} ]
+              # Bundler's index can lag the API by minutes after a
+              # release, so retry until it offers REMOTE_VERSION.
+              for attempt in $(seq 10)
+              do
+                if [ ${REMOTE_VERSION:?} == ${BUNDLED_VERSION:?} ]
+                then
+                  break
+                fi
+                if [ "${attempt}" -gt 1 ]
+                then
+                  echo "Waiting for ${package} v${REMOTE_VERSION} to be"\
+                       "available..."
+                  sleep 30
+                fi
+
+                bundle update --conservative "${package}"
+
+                BUNDLED_VERSION=$(bundle info "${package}" | \
+                   head -1 | cut -d\( -f2 | cut -d\) -f1)
+              done
+
+              if [ ${REMOTE_VERSION:?} != ${BUNDLED_VERSION:?} ]
               then
-                continue
+                bundle update "${package}"
+                BUNDLED_VERSION=$(bundle info "${package}" | \
+                   head -1 | cut -d\( -f2 | cut -d\) -f1)
               fi
-
-              bundle update --conservative "${package}"
-
-              BUNDLED_VERSION=$(bundle info "${package}" | \
-                 head -1 | cut -d\( -f2 | cut -d\) -f1)
-
-              if [ ${REMOTE_VERSION:?} == ${BUNDLED_VERSION:?} ]
-              then
-                continue
-              fi
-
-              echo "Waiting for ${package} v${REMOTE_VERSION} to be"\
-                   "available..."
-              sleep 20
-              bundle update "${package}"
-
-              BUNDLED_VERSION=$(bundle info "${package}" | \
-                 head -1 | cut -d\( -f2 | cut -d\) -f1)
-
 
               if [ ${REMOTE_VERSION:?} != ${BUNDLED_VERSION:?} ]
               then
