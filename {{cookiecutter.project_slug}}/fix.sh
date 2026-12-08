@@ -530,11 +530,14 @@ ensure_rugged_packages_installed() {
 ensure_rbenv
 
 ensure_types_built() {
-  # CircleCI's save_gem_cache job needs only the packages.
-  if [ "${FIX_SH_SKIP_TYPES:-}" = true ]
-  then
-    return
-  fi
+  # CircleCI's save_gem_cache job needs only the packages; CircleCI
+  # renders its boolean parameter as true or 1.
+  case "${FIX_SH_SKIP_TYPES:-}" in
+    true|True|1)
+      echo "Skipping the type build: FIX_SH_SKIP_TYPES=${FIX_SH_SKIP_TYPES}"
+      return
+      ;;
+  esac
   make build-typecheck
 }
 

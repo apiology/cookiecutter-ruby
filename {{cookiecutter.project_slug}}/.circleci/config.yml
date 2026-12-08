@@ -146,7 +146,7 @@ commands:
       - run:
           name: Initialize packages
           environment:
-            FIX_SH_SKIP_TYPES: << parameters.gem_cache_only >>
+            FIX_SH_SKIP_TYPES: "<< parameters.gem_cache_only >>"
           no_output_timeout: 30m
           command: |
             # measuring slows down the script - only enable when you
