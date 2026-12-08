@@ -292,9 +292,10 @@ jobs:
             # any newer gem_rbs_collection lock; the pushed commit's build
             # tests them.
             # rbs collection update takes seconds and rewrites even an
-            # unchanged lock; run it only when upstream has moved.
+            # unchanged lock; run it only when some gem in the lock is
+            # behind upstream.
             upstream=$(git ls-remote https://github.com/ruby/gem_rbs_collection.git refs/heads/main | cut -f1)
-            if ! grep -q "revision: ${upstream:?}" rbs_collection.lock.yaml
+            if grep 'revision:' rbs_collection.lock.yaml | grep -qv "${upstream:?}"
             then
               bin/rbs collection update
             fi
