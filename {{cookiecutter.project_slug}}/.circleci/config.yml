@@ -12,9 +12,15 @@ commands:
         type: string
         description: "What to label the run"
         default: <<parameters.command>>
+      when:
+        type: enum
+        enum: ["on_success", "on_fail", "always"]
+        default: "on_success"
+        description: "When to run the step"
     steps:
       - run:
           name: <<parameters.label>>
+          when: <<parameters.when>>
           no_output_timeout: 30m
           command: |
             export PATH="${HOME}/.pyenv/bin:${PATH}"
@@ -314,12 +320,12 @@ jobs:
             # Make the outputs saved below newer than the commit, so the
             # pushed commit's build reuses them instead of regenerating.
             touch .gem_rbs_collection/.keepme tapioca.installed yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi types.installed
-            OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
-            >&2 echo "Pushed regenerated type definitions; their build replaces this one"
+            touch /tmp/regenerated-types
+            # Fail, so the cache save and push below run in that order.
             exit 1
       - save_cache:
           # Keeps what the step above regenerated for the build of the
-          # commit it pushed; any earlier failure also saves this.
+          # commit it makes; any earlier failure also saves this.
           name: 'Save regenerated ruby-types cache'
           when: on_fail
           key: ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}-regen{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
@@ -336,6 +342,18 @@ jobs:
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
             - "/home/circleci/.cache/rbs"
+      - run_with_languages:
+          label: Push regenerated types
+          when: on_fail
+          command: |
+            # Also runs after other failures; push only what the check-in
+            # step committed.
+            if [ -f /tmp/regenerated-types ]
+            then
+              OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
+              >&2 echo "Pushed regenerated type definitions; their build replaces this one"
+            fi
+            exit 1
       - run:
           label: Verify deltas
           command: |
