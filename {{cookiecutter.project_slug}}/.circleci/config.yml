@@ -12,15 +12,9 @@ commands:
         type: string
         description: "What to label the run"
         default: <<parameters.command>>
-      when:
-        type: enum
-        enum: ["on_success", "on_fail", "always"]
-        default: "on_success"
-        description: "When to run the step"
     steps:
       - run:
           name: <<parameters.label>>
-          when: <<parameters.when>>
           no_output_timeout: 30m
           command: |
             export PATH="${HOME}/.pyenv/bin:${PATH}"
@@ -36,6 +30,25 @@ commands:
             # https://app.circleci.com/pipelines/github/apiology/cookiecutter-pypackage/4/workflows/29074dc8-944c-4600-8aaa-5116575fed90/jobs/4
             "LC_ALL": "C.UTF-8"
             "LANG": "C.UTF-8"
+  skip_regenerated_types_commit:
+    description: "End the job for a commit whose pushing build already tested it"
+    steps:
+      - checkout:
+          method: full
+      - run:
+          name: Skip a commit of already-tested regenerated types
+          command: |
+            # The build that commits regenerated types runs Typecheck and
+            # Test on that exact tree before pushing it.
+            changed=$(git diff --name-only HEAD^ HEAD)
+            if [ "$(git log -1 --format=%s)" = "Regenerate type definitions" ] &&
+               [ "$(git log -1 --format=%cn)" = "CircleCI type regeneration" ] &&
+               [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 2 ] &&
+               [ -n "${changed}" ] &&
+               [ -z "$(echo "${changed}" | grep -v -e '^sorbet/' -e '^rbs_collection\.lock\.yaml$')" ]
+            then
+              circleci-agent step halt
+            fi
   set_up_environment:
     description: "Install source environment"
     steps:
@@ -278,12 +291,14 @@ jobs:
     docker:
       - image: cimg/base:current
     steps:
+      - skip_regenerated_types_commit
       - quality
   build:
     working_directory: ~/{{cookiecutter.project_slug}}
     docker:
       - image: cimg/base:current
     steps:
+      - skip_regenerated_types_commit
       - set_up_environment
 {% if cookiecutter.use_checkoff %}      - when:
           condition:
@@ -294,9 +309,9 @@ jobs:
       - run_with_languages:
           label: Check in regenerated types
           command: |
-            # Check in sorbet/ as fix.sh's make build-typecheck left it and
-            # any newer gem_rbs_collection lock; the pushed commit's build
-            # tests them.
+            # Commit sorbet/ as fix.sh's make build-typecheck left it and
+            # any newer gem_rbs_collection lock; the rest of this build
+            # tests that commit, and its last step pushes it.
             # rbs collection update takes seconds and rewrites even an
             # unchanged lock; run it only when some gem in the lock is
             # behind upstream.
@@ -316,45 +331,12 @@ jobs:
             bin/overcommit --sign pre-commit
             bin/overcommit --sign pre-push
             bundle exec git add sorbet rbs_collection.lock.yaml
-            bundle exec git commit -m "Regenerate type definitions"
-            # Make the outputs saved below newer than the commit, so the
-            # pushed commit's build reuses them instead of regenerating.
+            # The committer name marks the commit for skip_regenerated_types_commit.
+            GIT_COMMITTER_NAME='CircleCI type regeneration' bundle exec git commit -m "Regenerate type definitions"
+            # Make the cached outputs newer than the commit, so later
+            # builds reuse them instead of regenerating.
             touch .gem_rbs_collection/.keepme tapioca.installed yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi types.installed
             touch /tmp/regenerated-types
-            # Fail, so the cache save and push below run in that order.
-            exit 1
-      - save_cache:
-          # Keeps what the step above regenerated for the build of the
-          # commit it makes; any earlier failure also saves this.
-          name: 'Save regenerated ruby-types cache'
-          when: on_fail
-          key: ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}-regen{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
-          paths:
-            - ".yardoc"
-            - "yardoc"
-            - "/home/circleci/.cache/solargraph"
-            - "/home/circleci/.sorbet-cache"
-            - "/home/circleci/.cache/sorbet"
-            - "types.installed"
-            - "yardoc.installed"
-            - "tapioca.installed"
-            - "sorbet/machine_specific_config"
-            - "rbi/{{cookiecutter.project_slug}}.rbi"
-            - ".gem_rbs_collection"
-            - ".make/rbs"
-            - "/home/circleci/.cache/rbs"
-      - run_with_languages:
-          label: Push regenerated types
-          when: on_fail
-          command: |
-            # Also runs after other failures; push only what the check-in
-            # step committed.
-            if [ -f /tmp/regenerated-types ]
-            then
-              OVERCOMMIT_DISABLE=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
-              >&2 echo "Pushed regenerated type definitions; their build replaces this one"
-            fi
-            exit 1
       - run:
           label: Verify deltas
           command: |
@@ -400,6 +382,15 @@ jobs:
             date
 
             make citest cicoverage
+      - run_with_languages:
+          label: Push regenerated types
+          command: |
+            # Only after this build tested the commit; a branch that moved
+            # meanwhile rejects the push, which fails the build.
+            if [ -f /tmp/regenerated-types ]
+            then
+              OVERCOMMIT_DISABLE=1 bundle exec git push origin "HEAD:${CIRCLE_BRANCH:?}"
+            fi
     # This seemed to shave 5ish% of the build time off when added
     resource_class: large.gen2
 
