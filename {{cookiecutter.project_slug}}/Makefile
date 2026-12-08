@@ -76,9 +76,19 @@ sorbet/rbi/todo.rbi: sorbet/tapioca/require.rb rbi/{{cookiecutter.project_slug}}
 
 build-typecheck: Gemfile.lock.installed rbs_collection.lock.yaml rbs_collection_install types.installed sorbet/machine_specific_config sorbet/rbi/todo.rbi ## Fetch information that type checking depends on
 
+# Named after the inputs' content, not their mtimes, which CI checkouts
+# set to commit times: inputs the ruby-types cache has seen skip the
+# update and leave the lock's mtime alone.
+RBS_LOCK_STAMP := .make/rbs/inputs_$(shell cat Gemfile.lock rbs_collection.yaml | cksum | cut -d' ' -f1)
+
 rbs_collection.lock.yaml: Gemfile.lock rbs_collection.yaml
-	bin/rbs collection update
-	touch rbs_collection.lock.yaml
+	if [ ! -f $(RBS_LOCK_STAMP) ] || [ ! -f rbs_collection.lock.yaml ]; \
+	then \
+	  bin/rbs collection update; \
+	  mkdir -p .make/rbs; \
+	  rm -f .make/rbs/inputs_*; \
+	  touch $(RBS_LOCK_STAMP) rbs_collection.lock.yaml; \
+	fi
 
 rbs_collection.yaml:
 	bin/rbs collection init

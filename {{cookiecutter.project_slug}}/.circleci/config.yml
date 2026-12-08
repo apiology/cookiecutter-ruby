@@ -341,6 +341,7 @@ jobs:
             - "sorbet/machine_specific_config"
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
+            - ".make/rbs"
             - "/home/circleci/.cache/rbs"
       - run_with_languages:
           label: Push regenerated types
@@ -350,7 +351,7 @@ jobs:
             # step committed.
             if [ -f /tmp/regenerated-types ]
             then
-              OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
+              OVERCOMMIT_DISABLE=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
               >&2 echo "Pushed regenerated type definitions; their build replaces this one"
             fi
             exit 1
@@ -385,6 +386,7 @@ jobs:
             - "sorbet/machine_specific_config"
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
+            - ".make/rbs"
             - "/home/circleci/.cache/rbs"
       - run_with_languages:
           label: Test
