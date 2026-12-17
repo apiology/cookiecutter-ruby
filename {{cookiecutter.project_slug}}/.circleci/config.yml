@@ -39,10 +39,13 @@ commands:
           name: Skip a commit of already-tested regenerated types
           command: |
             # The build that commits regenerated types runs Typecheck and
-            # Test on that exact tree before pushing it.
+            # Test on that exact tree before pushing it, so only that
+            # push's pipeline halts; an API or scheduled pipeline on the
+            # same commit still updates dependencies.
             mkdir -p /tmp/workspace/regenerated-types
             changed=$(git diff --name-only HEAD^ HEAD)
-            if [ "$(git log -1 --format=%s)" = "Regenerate type definitions" ] &&
+            if [ "${TRIGGER_SOURCE:?}" = "webhook" ] &&
+               [ "$(git log -1 --format=%s)" = "Regenerate type definitions" ] &&
                [ "$(git log -1 --format=%cn)" = "CircleCI type regeneration" ] &&
                [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 2 ] &&
                [ -n "${changed}" ] &&
@@ -50,6 +53,8 @@ commands:
             then
               touch "/tmp/workspace/regenerated-types/skipped-${CIRCLE_JOB:?}"
             fi
+          environment:
+            TRIGGER_SOURCE: << pipeline.trigger_source >>
       - persist_to_workspace:
           root: /tmp/workspace
           paths:
