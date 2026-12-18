@@ -504,9 +504,22 @@ ensure_overcommit() {
   fi
 }
 
+gem_installed() {
+  # bundler installs into vendor/bundle where .bundle/config says so,
+  # and otherwise into the Ruby's own gem dir, as in CI.
+  for dir in vendor/bundle/ruby/* "$(ruby -e 'print Gem.dir' 2>/dev/null || true)"
+  do
+    if compgen -G "${dir}/gems/$1-*" >/dev/null
+    then
+      return 0
+    fi
+  done
+  return 1
+}
+
 ensure_rugged_packages_installed() {
   # only needed if we don't already have rugged installed
-  if ! ls vendor/bundle/ruby/*/gems/rugged-* &>/dev/null
+  if ! gem_installed rugged
   then
     ensure_binary_library libicuio icu4c libicu-dev # needed by rugged, needed by undercover
     ensure_package pkg-config # needed by rugged, needed by undercover
@@ -517,6 +530,14 @@ ensure_rugged_packages_installed() {
 ensure_rbenv
 
 ensure_types_built() {
+  # CircleCI's save_gem_cache job needs only the packages; CircleCI
+  # renders its boolean parameter as true or 1.
+  case "${FIX_SH_SKIP_TYPES:-}" in
+    true|True|1)
+      echo "Skipping the type build: FIX_SH_SKIP_TYPES=${FIX_SH_SKIP_TYPES}"
+      return
+      ;;
+  esac
   make build-typecheck
 }
 
