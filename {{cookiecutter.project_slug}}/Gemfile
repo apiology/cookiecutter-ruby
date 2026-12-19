@@ -5,10 +5,10 @@ source 'https://rubygems.org'
 group :development, :test do
   gem 'bundler'
   gem 'mdl'
+  # sord dependency
   gem 'parlour',
       github: 'apiology/parlour',
       branch: 'fix_io_deadlock'
-  gem 'rbi'
   # ensure recent definitions
   gem 'rbs', ['>=3.8.1']
   gem 'rspec'
@@ -20,7 +20,7 @@ group :development, :test do
   gem 'simplecov', ['>=0.18.0']
   gem 'simplecov_json_formatter'
   gem 'simplecov-lcov'
-  gem 'tapioca', ['>= 0.16.0'], require: false
+  gem 'steep'
   # need --exclude-files
   gem 'undercover', ['>=0.6.3']
   gem 'webmock'
@@ -42,7 +42,6 @@ group :development do
   gem 'solargraph', ['>=0.56']
   # >= 0.9.44 includes https://github.com/lsegal/yard/pull/1604
   gem 'yard', ['>= 0.9.44']
-  gem 'yard-sorbet'
 end
 
 {% if cookiecutter.use_checkoff == 'Yes' %}# ruby-asana gem is pending key bugfixes for checkoff as of
