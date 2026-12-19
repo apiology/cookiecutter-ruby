@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 UNDERCOVER_EXCLUDE_FILES =
-  "lib/{{ cookiecutter.project_slug }}/version.rb,'test/**/*,test/*,rakelib/*,script/*'"
+  "lib/{{ cookiecutter.project_slug }}/version.rb,test/**/*,test/*,rakelib/*,script/*"
 
 # @return [Boolean]
 def origin_main_ref?
