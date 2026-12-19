@@ -2,6 +2,10 @@
 
 set -o pipefail
 
+# Some tools need UTF-8; Cursor worktree hooks may run with LANG=C (US-ASCII).
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+
 if [ -n "${FIX_SH_TIMING_LOG+x}" ]; then
     rm -f "${FIX_SH_TIMING_LOG}"
     if ! type gdate >/dev/null 2>&1; then sudo ln -sf /bin/date /bin/gdate; fi
@@ -147,6 +151,8 @@ ensure_latest_ruby_build_definitions() {
 #  # if not pulled in last 24 hours
 #  if [ $(( $(date +%s) - last_pulled_unix_epoch )) -gt $(( 24 * 60 * 60 )) ]
 #  then
+      # Cached ~/.rbenv can leave untracked definition files that block pull.
+      git -C "$HOME"/.rbenv/plugins/ruby-build clean -fd
       git -C "$HOME"/.rbenv/plugins/ruby-build pull --force
 #  fi
 }
@@ -433,7 +439,7 @@ ensure_shellcheck() {
 }
 
 ensure_hooks_path() {
-  if [ -d .git ]
+  if [ -e .git ] && ! git config --local --get core.hooksPath >/dev/null
   then
     git config core.hooksPath .githooks
   fi
@@ -461,7 +467,7 @@ patch_overcommit_hooks() {
   # Do NOT patch overcommit-hook: it must match the gem template or Overcommit
   # self-update will reinstall all hooks and strip these patches.
   local hook hooks_dir bootstrap_line
-  hooks_dir="$(git config --get core.hooksPath 2>/dev/null || echo .git/hooks)"
+  hooks_dir="$(git config --get core.hooksPath 2>/dev/null || git rev-parse --git-path hooks)"
   bootstrap_line="repo_root = String(\`git rev-parse --show-toplevel 2>/dev/null\`).strip; load File.join(repo_root, '.git-hooks', 'bootstrap_local_overcommit.rb') rescue nil if repo_root != '' # OVERCOMMIT_REPO_BOOTSTRAP"
 
   for hook in "${hooks_dir}"/*
@@ -486,7 +492,7 @@ RUBY
 ensure_overcommit() {
   # don't run if we're in the middle of a cookiecutter child project
   # test, or otherwise don't have a Git repo to install hooks into...
-  if [ -d .git ]
+  if [ -e .git ]
   then
     bundle exec overcommit --install
     bundle exec overcommit --sign

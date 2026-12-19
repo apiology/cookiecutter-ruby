@@ -1,4 +1,4 @@
-.PHONY: build build-typecheck bundle_install cicoverage citypecheck citest citypecoverage clean clean-coverage clean-typecheck clean-typecoverage coverage default docs feature gem_dependencies help overcommit post_cookiecutter_sync quality repl report-coverage rubocop rubocop-ratchet spec test typecheck typecoverage update_from_cookiecutter yard
+.PHONY: build build-typecheck bundle_install cicoverage citypecheck citest citypecoverage clean clean-coverage clean-typecheck clean-typecoverage coverage default docs feature gem_dependencies help overcommit post_cookiecutter_sync quality rbs_collection_install repl report-coverage rubocop rubocop-ratchet spec steep test typecheck typecoverage update_from_cookiecutter yard
 .DEFAULT_GOAL := default
 
 define PRINT_HELP_PYSCRIPT
@@ -27,20 +27,17 @@ start: ## run code continously and watch files for changes
 
 SORD_GEN_OPTIONS = --replace-errors-with-untyped --exclude-messages OMIT --no-regenerate #  --hide-private
 
-rbi/{{cookiecutter.project_slug}}.rbi: tapioca.installed yardoc.installed sorbet/config .gem_rbs_collection/.keepme ## Generate Sorbet types from Yard docs
-	bin/parlour run --trace # creates RBI file from from RBI inline annotations in code
-	bin/sord gen $(SORD_GEN_OPTIONS) rbi/{{cookiecutter.project_slug}}-sord.rbi # YARD to RBI
-	cat rbi/{{cookiecutter.project_slug}}-parlour.rbi rbi/{{cookiecutter.project_slug}}-sord.rbi > rbi/{{cookiecutter.project_slug}}.rbi
-	rm -f rbi/{{cookiecutter.project_slug}}-sord.rbi rbi/{{cookiecutter.project_slug}}-parlour.rbi
+rbi/{{cookiecutter.project_slug}}.rbi: yardoc.installed | .gem_rbs_collection/.keepme ## Generate Sorbet types from Yard docs for downstream users
+	bin/sord gen $(SORD_GEN_OPTIONS) --replace-unresolved-with-untyped rbi/{{cookiecutter.project_slug}}.rbi # YARD to RBI
 #	sed -i.bak -e 's/^# typed: strong/# typed: ignore/' rbi/{{cookiecutter.project_slug}}.rbi
 	rm -f rbi/{{cookiecutter.project_slug}}.rbi.bak
 	touch rbi/{{cookiecutter.project_slug}}.rbi
 
-sig/{{cookiecutter.project_slug}}.rbs: yardoc.installed .gem_rbs_collection/.keepme ## Generate RBS file
+sig/{{cookiecutter.project_slug}}.rbs: yardoc.installed | .gem_rbs_collection/.keepme ## Generate RBS file
 	rm -f sig/{{cookiecutter.project_slug}}.rbs
 	bin/sord gen $(SORD_GEN_OPTIONS) sig/{{cookiecutter.project_slug}}.rbs # YARD to RBS
 
-YARD_PLUGIN_OPTS = --plugin yard-sorbet --plugin yard-solargraph
+YARD_PLUGIN_OPTS = --plugin yard-solargraph
 
 # IMPORTANT: if you change the source globs/excludes below, bump the
 # ruby-types-vN- cache prefix in .circleci/config.yml.
@@ -54,31 +51,43 @@ YARD_PLUGIN_OPTS = --plugin yard-sorbet --plugin yard-solargraph
 # shipping stale types (e.g. test-only TestDate/TestTasks) in sig/rbi.
 YARD_OPTS = $(YARD_PLUGIN_OPTS) -c .yardoc --output-dir yardoc --backtrace --exclude '^config/' --exclude '^spec/' --exclude '^feature/' '{lib,app}/**/*.rb' 'ext/**/*.{c,rb}'
 
-types.installed: tapioca.installed Gemfile.lock Gemfile.lock.installed rbi/{{cookiecutter.project_slug}}.rbi sorbet/tapioca/require.rb sorbet/config ## Ensure typechecking dependencies are in place
+types.installed: Gemfile.lock Gemfile.lock.installed rbi/{{cookiecutter.project_slug}}.rbi sig/{{cookiecutter.project_slug}}.rbs ## Ensure typechecking dependencies are in place
 	bin/solargraph gems
 	bin/yard gems $(YARD_PLUGIN_OPTS) 2>&1 || bin/yard gems --safe $(YARD_PLUGIN_OPTS) 2>&1 || bin/yard gems $(YARD_PLUGIN_OPTS) 2>&1
-	# bin/solargraph scan 2>&1
-	bin/spoom srb bump || true
-	# spoom rudely updates timestamps on files, so let's keep up by
-	# touching yardoc.installed so we don't end up in a vicious
-	# cycle
-	touch yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi
-	# bin/solargraph scan 2>&1
 	touch types.installed
 
 build: bundle_install pip_install build-typecheck ## Update 3rd party packages as well and produce any artifacts needed from code
 
-sorbet/machine_specific_config:
-	echo "--cache-dir=$$HOME/.sorbet-cache" > sorbet/machine_specific_config
+build-typecheck: Gemfile.lock.installed rbs_collection.lock.yaml rbs_collection_install types.installed ## Fetch information that type checking depends on
 
-sorbet/rbi/todo.rbi: sorbet/tapioca/require.rb rbi/{{cookiecutter.project_slug}}.rbi tapioca.installed
-	bin/tapioca todo
-
-build-typecheck: Gemfile.lock.installed rbs_collection.lock.yaml types.installed sorbet/machine_specific_config sorbet/rbi/todo.rbi ## Fetch information that type checking depends on
+# Named after the inputs' content, not their mtimes, which CI checkouts
+# set to commit times: inputs the ruby-types cache has seen skip the
+# update and leave the lock's mtime alone.
+RBS_LOCK_STAMP := .make/rbs/inputs_$(shell cat Gemfile.lock rbs_collection.yaml | cksum | cut -d' ' -f1)
 
 rbs_collection.lock.yaml: Gemfile.lock rbs_collection.yaml
-	bin/rbs collection update
-	touch rbs_collection.lock.yaml
+	# rbs collection update installs the collection too, and rewrites
+	# an unchanged lock; keep its mtime then, so the collection install
+	# and everything built from it stay current.
+	if [ ! -f $(RBS_LOCK_STAMP) ] || [ ! -f rbs_collection.lock.yaml ]; \
+	then \
+	  mkdir -p .make/rbs; \
+	  rm -f .make/rbs/lock.before; \
+	  if [ -f rbs_collection.lock.yaml ]; \
+	  then \
+	    cp -p rbs_collection.lock.yaml .make/rbs/lock.before; \
+	  fi; \
+	  bin/rbs collection update; \
+	  rm -f .make/rbs/inputs_*; \
+	  touch $(RBS_LOCK_STAMP); \
+	  if cmp -s .make/rbs/lock.before rbs_collection.lock.yaml; \
+	  then \
+	    touch -r .make/rbs/lock.before rbs_collection.lock.yaml; \
+	  else \
+	    touch rbs_collection.lock.yaml .gem_rbs_collection/.keepme; \
+	  fi; \
+	  rm -f .make/rbs/lock.before; \
+	fi
 
 rbs_collection.yaml:
 	bin/rbs collection init
@@ -88,20 +97,11 @@ rbs_collection.yaml:
 	bin/rbs collection install
 	touch .gem_rbs_collection/.keepme
 
+rbs_collection_install: rbs_collection.lock.yaml ## Bring .gem_rbs_collection in line with the lock
+	bin/rbs collection install
+
 ci-build-typecheck: build-typecheck  ## Ensure cache is filled for CI to save regardless of actions run
 	bin/solargraph gems
-
-# Only create this once, so no dependencies
-sorbet/tapioca/require.rb:
-	make sorbet/machine_specific_config vendor/.keep
-	bin/tapioca init
-
-tapioca.installed: sorbet/tapioca/require.rb Gemfile.lock.installed ## Install Tapioca-generated type information
-	make sorbet/machine_specific_config
-	bin/tapioca gems
-	bin/tapioca annotations
-#	bin/tapioca dsl
-	touch tapioca.installed
 
 yardoc.installed: Makefile $(wildcard config/annotations_*.rb) $(SOURCE_FILES) ## Generate YARD documentation
 	bin/yard doc $(YARD_OPTS)
@@ -121,17 +121,14 @@ realclean-typecheck: clean-typecheck ## Remove all type checking artifacts
 	bin/solargraph clear || true
 	rm -fr rbi/*.rbi
 	rm -fr ~/.cache/solargraph
-	rm -f tapioca.installed
 
 realclean: clean realclean-typecheck
 	rm -fr vendor/bundle .bundle/config
 	rm -f .make/*
 	rm -f *.installed
 
-SORBET_TC_OPTIONS = --suppress-error-code 4010 # --suppress-error-code 4002
-
-srb: build-typecheck ## Run Sorbet typechecker
-	bin/srb tc $(SORBET_TC_OPTIONS)
+steep: build-typecheck ## Run Steep typechecker
+	bin/steep check
 
 solargraph: solargraph-strong ## Run Solargraph typechecker
 
@@ -147,9 +144,9 @@ solargraph-strict: build-typecheck ## Run Solargraph typechecker
 solargraph-strong: build-typecheck ## Run Solargraph typechecker
 	bin/solargraph typecheck --level strong
 
-typecheck: build-typecheck srb solargraph ## validate types in code and configuration
+typecheck: build-typecheck steep solargraph ## validate types in code and configuration
 
-citypecheck: ci-build-typecheck srb ci-solargraph ## Run type check from CircleCI
+citypecheck: ci-build-typecheck steep ci-solargraph ## Run type check from CircleCI
 
 ci-solargraph: ## Run Solargraph typechecker in CI
 	bin/solargraph typecheck --level strong
@@ -251,7 +248,5 @@ update_from_cookiecutter: ## Bring in changes from template project used to crea
 	@$(MAKE) post_cookiecutter_sync
 
 post_cookiecutter_sync: ## Ecosystem-specific steps after template sync
-	git checkout --theirs sorbet/rbi/gems || true
 	bundle update --conservative json nokogiri rack rexml yard brakeman || true
 	( make build && git add Gemfile.lock ) || true
-	bin/spoom srb bump || true
