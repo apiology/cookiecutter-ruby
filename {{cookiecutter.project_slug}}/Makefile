@@ -27,13 +27,13 @@ start: ## run code continously and watch files for changes
 
 SORD_GEN_OPTIONS = --replace-errors-with-untyped --exclude-messages OMIT --no-regenerate #  --hide-private
 
-rbi/{{cookiecutter.project_slug}}.rbi: yardoc.installed .gem_rbs_collection/.keepme ## Generate Sorbet types from Yard docs for downstream users
+rbi/{{cookiecutter.project_slug}}.rbi: yardoc.installed | .gem_rbs_collection/.keepme ## Generate Sorbet types from Yard docs for downstream users
 	bin/sord gen $(SORD_GEN_OPTIONS) --replace-unresolved-with-untyped rbi/{{cookiecutter.project_slug}}.rbi # YARD to RBI
 #	sed -i.bak -e 's/^# typed: strong/# typed: ignore/' rbi/{{cookiecutter.project_slug}}.rbi
 	rm -f rbi/{{cookiecutter.project_slug}}.rbi.bak
 	touch rbi/{{cookiecutter.project_slug}}.rbi
 
-sig/{{cookiecutter.project_slug}}.rbs: yardoc.installed .gem_rbs_collection/.keepme ## Generate RBS file
+sig/{{cookiecutter.project_slug}}.rbs: yardoc.installed | .gem_rbs_collection/.keepme ## Generate RBS file
 	rm -f sig/{{cookiecutter.project_slug}}.rbs
 	bin/sord gen $(SORD_GEN_OPTIONS) sig/{{cookiecutter.project_slug}}.rbs # YARD to RBS
 
