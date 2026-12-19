@@ -290,7 +290,13 @@ jobs:
           command: |
             # Track gem_rbs_collection upstream: check in any newer lock
             # and let the build of that commit do the testing.
-            bin/rbs collection update
+            # rbs collection update rewrites even an unchanged lock; run
+            # it only when some gem in the lock is behind upstream.
+            upstream=$(git ls-remote https://github.com/ruby/gem_rbs_collection.git refs/heads/main | cut -f1)
+            if grep 'revision:' rbs_collection.lock.yaml | grep -qv "${upstream:?}"
+            then
+              bin/rbs collection update
+            fi
             if [ -z "$(git status --porcelain rbs_collection.lock.yaml)" ]
             then
               exit 0
@@ -333,6 +339,7 @@ jobs:
             - "yardoc.installed"
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
+            - ".make/rbs"
             - "/home/circleci/.cache/rbs"
       - run_with_languages:
           label: Test
