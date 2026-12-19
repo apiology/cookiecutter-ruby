@@ -182,9 +182,7 @@ gem_dependencies: .bundle/config
 # bundle is installed.
 Gemfile.lock.installed: Gemfile vendor/.keep
 	bundle install
-	# bundle install rewrites Gemfile.lock even when nothing changes,
-	# which would leave vendor/.keep out of date for the next make.
-	touch vendor/.keep Gemfile.lock.installed
+	touch Gemfile.lock.installed
 
 vendor/.keep: Gemfile.lock .ruby-version
 	make gem_dependencies
