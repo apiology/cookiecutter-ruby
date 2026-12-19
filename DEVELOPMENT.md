@@ -30,7 +30,7 @@ runs `bundle install`,
 so the worktree's Ruby and bundler match the main checkout. Skipping
 bootstrap can cause overcommit signature mismatches even after
 re-signing — see
-[.cursor/rules/overcommit-signing.mdc](.cursor/rules/overcommit-signing.mdc).
+the `overcommit-signing` skill (`.claude/skills/overcommit-signing/SKILL.md`).
 
 ## Overcommit
 
@@ -43,7 +43,7 @@ handled by `.githooks/post-checkout`, not Overcommit.
 
 If a commit fails with overcommit **plugin signature** or **security**
 messages, run both sign commands before retrying (see
-`.cursor/rules/overcommit-signing.mdc`):
+the `overcommit-signing` skill):
 
 ```sh
 bin/overcommit --sign
@@ -60,10 +60,9 @@ development.  See the `.envrc` file for detail.
 `config/env.1p` in git is the **template**: each variable points at a vault
 item with an `op://` [secret
 reference](https://developer.1password.com/docs/cli/secret-reference), not a
-plaintext value.  `.envrc` and `make config/env` prefer **`config/env.local`**
-when that file is readable (1Password Environment mount with resolved
-literals); otherwise they use `op run --env-file=config/env.1p` (always in
-git) to resolve references at load time.
+plaintext value.  Load order and fallbacks are in **`.envrc`**.  Mount
+**resolved** values at **`config/env.local`** (below); use **`config/env.1p`**
+in git when adding or syncing `op://` keys.
 
 For local development, you can also store **resolved** values in a
 [1Password Environment](https://developer.1password.com/docs/environments/) and mount
@@ -94,8 +93,8 @@ refresh the Environment with `op inject` and the 1Password app.
 
 | Path | Role |
 |------|------|
-| `config/env.1p` | Git-tracked template (`op://` references); fallback for `.envrc` / `make config/env` |
-| `config/env.local` | 1Password Environment mount (resolved literals); preferred when present |
+| `config/env.1p` | Git-tracked template (`op://` references); `make config/env` |
+| `config/env.local` | 1Password Environment mount (resolved literals); see `.envrc` |
 
 Do not commit `config/env.local`.
 
@@ -133,12 +132,11 @@ variables in the Environment, `op inject` once, import that file, and confirm
 
 ## Syncing boilerplate
 
-See [docs/SYNCING_BOILERPLATE.md](docs/SYNCING_BOILERPLATE.md). Skill: `.cursor/skills/apiology-boilerplate-sync/`. Rules: `boilerplate-sync.mdc`, `template-hierarchy.mdc`, `overcommit-signing.mdc` — interpret hierarchy at **this** tier (`cookiecutter-ruby`, Ruby).
+See [docs/SYNCING_BOILERPLATE.md](docs/SYNCING_BOILERPLATE.md). Interpret hierarchy at **this** tier (`cookiecutter-ruby`, Ruby) using the `template-hierarchy` skill when present.
 
 ## Conventions
 
-* Cursor authoring policy: `~/.cursor/rules/cursor-rule-authoring.mdc` only (global).
-* Repo rules: clear task `description`, `alwaysApply: false`, optional `globs` only when they cover every auto-attach case.
+* Agent guidance for this repo lives in `.claude/skills/*/SKILL.md`: clear task `description` (skills activate on description alone, no `globs`).
 
 ## Tests
 

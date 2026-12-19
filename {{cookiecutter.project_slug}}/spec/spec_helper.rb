@@ -1,5 +1,4 @@
 # frozen_string_literal: true
-# typed: false
 {% if cookiecutter.use_checkoff == 'Yes' %}
 # @sg-ignore
 ENV['REDIS_HOSTNAME'] = 'deactivated-anyway'{% endif %}
@@ -16,9 +15,6 @@ SimpleCov.formatters = SimpleCov::Formatter::MultiFormatter.new(
   ]
 )
 SimpleCov.start do
-  # @!parse
-  #   extend SimpleCov::Configuration
-
   # this dir used by CircleCI
   add_filter(%r{^/vendor/bundle})
   add_filter(%r{^/spec})
