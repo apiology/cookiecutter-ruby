@@ -59,12 +59,12 @@ commands:
           # the Makefile (see the comment there for why).
           name: Restore ruby-types cache
           keys:
-            - ruby-types-v11-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
-            - ruby-types-v11-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
-            - ruby-types-v11-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-
-            - ruby-types-v11-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-
-            - ruby-types-v11-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-
-            - ruby-types-v11-
+            - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
+            - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
+            - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-
+            - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-
+            - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-
+            - ruby-types-v13-
       - restore_cache:
           name: Restore pyenv cache
           keys:
@@ -152,6 +152,60 @@ commands:
           label: Update dependencies
           command: |
             set -x
+            # bundler-audit exits 1 both on findings and on errors, so a
+            # failure that names no vulnerable gem fails the step.
+            audit() {
+              AUDIT_STATUS=0
+              bundle exec bundle-audit check "$@" \
+                > /tmp/bundle-audit.txt || AUDIT_STATUS=$?
+              cat /tmp/bundle-audit.txt
+              VULNERABLE_GEMS=$(sed -n 's/^Name: //p' /tmp/bundle-audit.txt | \
+                sort -u | tr '\n' ' ')
+              if [ -z "${VULNERABLE_GEMS}" ] && [ "${AUDIT_STATUS}" -ne 0 ]
+              then
+                >&2 echo "bundle-audit failed without naming a gem"
+                exit "${AUDIT_STATUS}"
+              fi
+            }
+            # Prints the locked gems that depend on the given gems, and
+            # logs each requirement on them, the Gemfile's included.
+            locked_dependents() {
+              bundle exec ruby -e '
+                lock = Bundler.locked_gems
+                ARGV.each do |name|
+                  warn "Gemfile requires #{lock.dependencies[name]}" if lock.dependencies[name]
+                  lock.specs.each do |spec|
+                    dep = spec.dependencies.find { |d| d.name == name }
+                    next unless dep
+
+                    warn "#{spec.name} (#{spec.version}) requires #{dep}"
+                    puts spec.name
+                  end
+                end
+              ' "$@" | sort -u | tr '\n' ' '
+            }
+            audit --update
+            if [ -n "${VULNERABLE_GEMS}" ]
+            then
+              bundle update --conservative ${VULNERABLE_GEMS}
+              audit
+            fi
+            if [ -n "${VULNERABLE_GEMS}" ]
+            then
+              # --conservative leaves a gem's dependents locked, so one
+              # whose locked version or git revision caps a vulnerable
+              # gem holds it back; unlock those dependents too.
+              DEPENDENTS=$(locked_dependents ${VULNERABLE_GEMS})
+              bundle update --conservative ${VULNERABLE_GEMS} ${DEPENDENTS}
+              audit
+            fi
+            if [ -n "${VULNERABLE_GEMS}" ]
+            then
+              >&2 echo "Still vulnerable after unlocking dependents:" \
+                       "${VULNERABLE_GEMS% }, held by:"
+              locked_dependents ${VULNERABLE_GEMS} > /dev/null
+              exit 1
+            fi
             for package in <<parameters.gems>>
             do
               REMOTE_VERSION=$(gem search "${package}" | \
@@ -206,7 +260,7 @@ commands:
             #
             bin/overcommit --sign pre-commit
             bin/overcommit --sign pre-push
-            bundle exec git add Gemfile.lock sorbet
+            bundle exec git add Gemfile.lock
             bundle exec git commit -m "Bump dependency releases"
             OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
             echo "Avoiding double build after git push"
@@ -231,6 +285,33 @@ jobs:
           steps:
             - update_dependencies:
                 gems: checkoff{% endif %}
+      - run_with_languages:
+          label: Update RBS collection lock
+          command: |
+            # Track gem_rbs_collection upstream: check in any newer lock
+            # and let the build of that commit do the testing.
+            # rbs collection update rewrites even an unchanged lock; run
+            # it only when some gem in the lock is behind upstream.
+            upstream=$(git ls-remote https://github.com/ruby/gem_rbs_collection.git refs/heads/main | cut -f1)
+            if grep 'revision:' rbs_collection.lock.yaml | grep -qv "${upstream:?}"
+            then
+              bin/rbs collection update
+            fi
+            if [ -z "$(git status --porcelain rbs_collection.lock.yaml)" ]
+            then
+              exit 0
+            fi
+            git config user.email '{{cookiecutter.email}}'
+            git config user.name '{{cookiecutter.full_name}}'
+            # bundle exec so that overcommit is used from Gemfile for
+            # git hooks
+            bin/overcommit --sign pre-commit
+            bin/overcommit --sign pre-push
+            bundle exec git add rbs_collection.lock.yaml
+            bundle exec git commit -m "Update rbs_collection.lock.yaml"
+            OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
+            >&2 echo "Pushed an updated rbs_collection.lock.yaml; its build replaces this one"
+            exit 1
       - run:
           label: Verify deltas
           command: |
@@ -249,20 +330,17 @@ jobs:
           path: rbi/{{cookiecutter.project_slug}}.rbi
       - save_cache:
           name: 'Save ruby-types cache'
-          key: ruby-types-v11-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
+          key: ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
           paths:
             - ".yardoc"
             - "yardoc"
             - "/home/circleci/.cache/solargraph"
-            - "/home/circleci/.sorbet-cache"
-            - "/home/circleci/.cache/sorbet"
             - "types.installed"
             - "yardoc.installed"
-            - "tapioca.installed"
-            - "sorbet/machine_specific_config"
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
-            - "rbs_collection.lock.yaml"
+            - ".make/rbs"
+            - "/home/circleci/.cache/rbs"
       - run_with_languages:
           label: Test
           command: |
