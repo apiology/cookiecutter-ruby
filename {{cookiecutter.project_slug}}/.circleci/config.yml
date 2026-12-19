@@ -49,7 +49,7 @@ commands:
                [ "$(git log -1 --format=%cn)" = "CircleCI type regeneration" ] &&
                [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 2 ] &&
                [ -n "${changed}" ] &&
-               [ -z "$(echo "${changed}" | grep -v -e '^sorbet/' -e '^rbs_collection\.lock\.yaml$')" ]
+               [ -z "$(echo "${changed}" | grep -v -e '^rbs_collection\.lock\.yaml$')" ]
             then
               touch "/tmp/workspace/regenerated-types/skipped-${CIRCLE_JOB:?}"
             fi
@@ -136,12 +136,12 @@ commands:
                 # the Makefile (see the comment there for why).
                 name: Restore ruby-types cache
                 keys:
-                  - ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
-                  - ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
-                  - ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-
-                  - ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-
-                  - ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-
-                  - ruby-types-v12-
+                  - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
+                  - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-
+                  - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-
+                  - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-
+                  - ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-
+                  - ruby-types-v13-
       - restore_cache:
           name: Restore pyenv cache
           keys:
@@ -240,7 +240,7 @@ commands:
             # push_regenerated_types pushes the build job's commit only
             # when its tree is this one.
             mkdir -p /tmp/workspace/regenerated-types
-            git add sorbet rbs_collection.lock.yaml
+            git add rbs_collection.lock.yaml
             git write-tree > /tmp/workspace/regenerated-types/quality-tree
             git reset -q
       - persist_to_workspace:
@@ -366,7 +366,7 @@ commands:
             #
             bin/overcommit --sign pre-commit
             bin/overcommit --sign pre-push
-            bundle exec git add Gemfile.lock sorbet
+            bundle exec git add Gemfile.lock
             bundle exec git commit -m "Bump dependency releases"
             OVERCOMMIT_DEBUG=1 bundle exec git push --set-upstream origin "${CIRCLE_BRANCH:?}"
             echo "Avoiding double build after git push"
@@ -397,11 +397,10 @@ jobs:
       - run_with_languages:
           label: Commit regenerated types
           command: |
-            # Commit sorbet/ as fix.sh's make build-typecheck left it and
-            # any newer gem_rbs_collection lock; the rest of this build
+            # Commit any newer gem_rbs_collection lock; the rest of this build
             # tests that commit, and push_regenerated_types pushes it
             # once the quality job passes on the same tree.
-            if [ -z "$(git status --porcelain sorbet rbs_collection.lock.yaml)" ]
+            if [ -z "$(git status --porcelain rbs_collection.lock.yaml)" ]
             then
               exit 0
             fi
@@ -411,12 +410,12 @@ jobs:
             # git hooks
             bin/overcommit --sign pre-commit
             bin/overcommit --sign pre-push
-            bundle exec git add sorbet rbs_collection.lock.yaml
+            bundle exec git add rbs_collection.lock.yaml
             # The committer name marks the commit for skip_regenerated_types_commit.
             GIT_COMMITTER_NAME='CircleCI type regeneration' bundle exec git commit -m "Regenerate type definitions"
             # Make the cached outputs newer than the commit, so later
             # builds reuse them instead of regenerating.
-            touch .gem_rbs_collection/.keepme tapioca.installed yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi types.installed sorbet/rbi/todo.rbi
+            touch .gem_rbs_collection/.keepme yardoc.installed rbi/{{cookiecutter.project_slug}}.rbi types.installed
       - run:
           label: Verify deltas
           command: |
@@ -460,17 +459,13 @@ jobs:
             - regenerated-types
       - save_cache:
           name: 'Save ruby-types cache'
-          key: ruby-types-v12-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
+          key: ruby-types-v13-{% raw %}{{ checksum "Gemfile" }}{% endraw %}-{% raw %}{{ checksum "Gemfile.lock" }}{% endraw %}-{% raw %}{{ checksum "rbs_collection.lock.yaml" }}{% endraw %}-{% raw %}{{ checksum "Makefile" }}{% endraw %}-{% raw %}{{ checksum ".circleci/config.yml" }}{% endraw %}-{% raw %}{{ checksum ".ruby-version" }}{% endraw %}-{% raw %}{{ checksum {% endraw %}"rbi/{{cookiecutter.project_slug}}.rbi" {% raw %}}}{% endraw %}  # yamllint disable-line rule:line-length
           paths:
             - ".yardoc"
             - "yardoc"
             - "/home/circleci/.cache/solargraph"
-            - "/home/circleci/.sorbet-cache"
-            - "/home/circleci/.cache/sorbet"
             - "types.installed"
             - "yardoc.installed"
-            - "tapioca.installed"
-            - "sorbet/machine_specific_config"
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
             - ".make/rbs"

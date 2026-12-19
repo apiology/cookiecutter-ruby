@@ -1,4 +1,3 @@
-# typed: true
 # frozen_string_literal: true
 
 # Link machine-local Overcommit config into Cursor worktrees and defer signature
