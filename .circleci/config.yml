@@ -128,9 +128,9 @@ commands:
       - restore_cache:
           name: Restore child rbenv cache
           keys:
-            - child-rbenv-v4-{{ checksum "{{cookiecutter.project_slug}}/Gemfile" }}-{{ checksum "hooks/post_gen_project.py" }}- # yamllint disable-line rule:line-length
-            - child-rbenv-v4-{{ checksum "{{cookiecutter.project_slug}}/Gemfile" }}-
-            - child-rbenv-v4-
+            - child-rbenv-v5-{{ checksum "{{cookiecutter.project_slug}}/Gemfile" }}-{{ checksum "hooks/post_gen_project.py" }}- # yamllint disable-line rule:line-length
+            - child-rbenv-v5-{{ checksum "{{cookiecutter.project_slug}}/Gemfile" }}-
+            - child-rbenv-v5-
       - run_with_languages:
           label: Test
           command: |
@@ -160,7 +160,7 @@ commands:
           path: /tmp/child_fix_sh_timing.log
       - save_cache:
           name: Save child rbenv cache
-          key: child-rbenv-v4-{{ checksum "{{cookiecutter.project_slug}}/Gemfile" }}-{{ checksum "hooks/post_gen_project.py" }}- # yamllint disable-line rule:line-length
+          key: child-rbenv-v5-{{ checksum "{{cookiecutter.project_slug}}/Gemfile" }}-{{ checksum "hooks/post_gen_project.py" }}- # yamllint disable-line rule:line-length
           paths:
             # Baked project vendor/ lives under /tmp, not the workspace
             - "/home/circleci/.rbenv"
