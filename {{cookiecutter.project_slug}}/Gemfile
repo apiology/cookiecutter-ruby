@@ -39,7 +39,11 @@ group :development do
   gem 'rubocop-yard', ['>= 1.3.0']
   # ensure version with RSpec/VerifiedDoubleReference
   gem 'rubocop-rspec', ['>=3.4.0']
-  gem 'solargraph', ['>=0.56']
+  # Integration branch for open upstream PRs. See
+  # https://github.com/apiology/solargraph/pull/213
+  gem 'solargraph',
+      github: 'apiology/solargraph',
+      branch: '2026-10-19'
   # >= 0.9.44 includes https://github.com/lsegal/yard/pull/1604
   gem 'yard', ['>= 0.9.44']
 end
