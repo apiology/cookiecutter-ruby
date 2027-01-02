@@ -408,7 +408,6 @@ jobs:
             - "yardoc.installed"
             - "rbi/{{cookiecutter.project_slug}}.rbi"
             - ".gem_rbs_collection"
-            - ".make/rbs"
             - "/home/circleci/.cache/rbs"
       - run_with_languages:
           label: Test
