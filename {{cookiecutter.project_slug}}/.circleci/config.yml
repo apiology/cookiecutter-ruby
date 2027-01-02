@@ -78,7 +78,14 @@ commands:
             upstream=$(git ls-remote https://github.com/ruby/gem_rbs_collection.git refs/heads/main | cut -f1)
             if grep 'revision:' rbs_collection.lock.yaml | grep -qv "${upstream:?}"
             then
+              cp -p rbs_collection.lock.yaml /tmp/rbs_collection.lock.yaml.before
               bin/rbs collection update
+              # An unchanged lock keeps its mtime, so make keeps the types
+              # fix.sh already built from it.
+              if cmp -s rbs_collection.lock.yaml /tmp/rbs_collection.lock.yaml.before
+              then
+                touch -r /tmp/rbs_collection.lock.yaml.before rbs_collection.lock.yaml
+              fi
             fi
   set_up_environment:
     description: "Install source environment"
