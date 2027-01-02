@@ -185,6 +185,9 @@ commands:
             bin/overcommit --sign pre-commit
             bin/overcommit --sign pre-push
 
+            # The build job typechecks every file the Solargraph hook
+            # covers, at the same strong level, in every pipeline.
+            export SKIP=Solargraph
             # bundle exec overcommit --diff # if full run takes too long in this repo
             bin/overcommit --run
       - run_with_languages:
